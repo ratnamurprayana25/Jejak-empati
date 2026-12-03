@@ -10,11 +10,6 @@
  * Sheet "Check-in" : satu baris per check-in pemain (foto disimpan di folder Drive
  *                    "Jejak Empati - Foto check-in", link-nya di kolom Foto)
  * Sheet "Skor"     : satu baris per permainan (diperbarui saat game selesai)
- *
- * Desa Quest Arcade (desa-quest/index.html) memakai URL yang sama, ke tab terpisah:
- * Sheet "Desa Quest Check-in" : satu baris per check-in (foto ke folder Drive yang sama)
- * Sheet "Desa Quest Skor"     : satu baris per permainan yang selesai
- * GET ...?dqboard=1 → papan skor Desa Quest (100 teratas)
  */
 
 // ID Google Sheet tujuan (dari link docs.google.com/spreadsheets/d/<ID>/edit)
@@ -26,12 +21,6 @@ const TAB_SKOR = 'Skor';
 const HEAD_CHECKIN = ['Waktu', 'Nomor helm', 'Sudah mencoba', 'Perasaan', 'Tersulit',
   'Pertanyaan refleksi', 'Refleksi', 'ID permainan', 'Foto'];
 const PHOTO_FOLDER = 'Jejak Empati - Foto check-in';
-const TAB_DQ_CHECKIN = 'Desa Quest Check-in';
-const TAB_DQ_SKOR = 'Desa Quest Skor';
-const HEAD_DQ_CHECKIN = ['Waktu', 'Nomor helm', 'Mission', 'Courage level', 'Judul episode',
-  'Cerita', 'Harapan Tahap 3', 'Foto'];
-const HEAD_DQ_SKOR = ['Waktu', 'Nomor helm / Tim', 'Karakter', 'Skor', 'Gelar', 'Nilai diraih',
-  'Level terakhir', 'Selesai'];
 const HEAD_SKOR = ['ID permainan', 'Pemain', 'Skor', 'XP', 'Gelar', 'Warga ditenangkan',
   'Ricuh', 'Selesai', 'Mulai', 'Terakhir diperbarui'];
 
@@ -40,8 +29,6 @@ function setup() {
   heads_(tab_(TAB_CHECKIN, HEAD_CHECKIN), HEAD_CHECKIN);
   folder_();
   tab_(TAB_SKOR, HEAD_SKOR);
-  tab_(TAB_DQ_CHECKIN, HEAD_DQ_CHECKIN);
-  tab_(TAB_DQ_SKOR, HEAD_DQ_SKOR);
 }
 
 function doPost(e) {
@@ -51,8 +38,6 @@ function doPost(e) {
     const d = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (d.type === 'checkin') saveCheckin_(d);
     else if (d.type === 'run') saveRun_(d);
-    else if (d.type === 'dq_checkin') saveDqCheckin_(d);
-    else if (d.type === 'dq_score') saveDqScore_(d);
     else return json_({ ok: false, error: 'tipe tidak dikenal' });
     return json_({ ok: true });
   } catch (err) {
@@ -64,7 +49,6 @@ function doPost(e) {
 
 /** GET ...?board=1 → papan skor (100 teratas) dalam bentuk JSON. */
 function doGet(e) {
-  if (e && e.parameter && e.parameter.dqboard) return json_({ ok: true, board: dqBoard_() });
   if (!e || !e.parameter || !e.parameter.board) {
     return json_({ ok: true, info: 'Jejak Empati aktif. Tambahkan ?board=1 untuk papan skor.' });
   }
@@ -135,56 +119,6 @@ function saveRun_(d) {
   } else {
     sh.appendRow(row.concat([now, now]));
   }
-}
-
-/* ---------- Desa Quest Arcade ---------- */
-
-function saveDqCheckin_(d) {
-  const sh = tab_(TAB_DQ_CHECKIN, HEAD_DQ_CHECKIN);
-  let foto = '';
-  try { if (d.foto) foto = savePhoto_(d.foto, d.helm); } catch (err) { foto = 'Foto gagal disimpan'; }
-  sh.appendRow([
-    new Date(),
-    "'" + txt_(d.helm, 12).replace(/^'/, ''),
-    txt_(d.mission, 80),
-    txt_(d.level, 40),
-    txt_(d.judul, 100),
-    txt_(d.cerita, 650),
-    txt_(d.harapan, 650),
-    foto
-  ]);
-}
-
-function saveDqScore_(d) {
-  const skor = num_(d.skor, 0, 999999);
-  if (skor === null) throw new Error('Skor tidak valid');
-  const sh = tab_(TAB_DQ_SKOR, HEAD_DQ_SKOR);
-  sh.appendRow([
-    new Date(),
-    "'" + txt_(d.helm, 24).replace(/^'/, ''),
-    txt_(d.karakter, 30),
-    skor,
-    txt_(d.gelar, 40),
-    txt_(d.nilai, 200),
-    num_(d.level, 0, 9) || '',
-    d.selesai ? 'Ya' : 'Belum'
-  ]);
-}
-
-function dqBoard_() {
-  const sh = tab_(TAB_DQ_SKOR, HEAD_DQ_SKOR);
-  const n = sh.getLastRow() - 1;
-  if (n < 1) return [];
-  return sh.getRange(2, 1, n, HEAD_DQ_SKOR.length).getValues()
-    .filter(r => String(r[1]) && typeof r[3] === 'number')
-    .map(r => ({
-      n: String(r[1]).replace(/^'/, '').slice(0, 24),
-      c: String(r[2]).slice(0, 30),
-      s: r[3],
-      t: r[0] instanceof Date ? r[0].getTime() : 0
-    }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, 100);
 }
 
 /** Simpan foto (data URL base64) ke folder Drive, kembalikan link-nya. */
