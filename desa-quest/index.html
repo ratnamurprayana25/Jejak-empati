@@ -189,11 +189,18 @@ function music(k){ if(cur===k) return; for(const n in tracks){ const a=tracks[n]
 $('#mute').onclick = () => { muted=!muted; $('#mute').textContent = muted?'♪ OFF':'♪ ON'; for(const n in tracks) tracks[n].volume=(muted||n!==cur)?0:.5 };
 // ---------------- leaderboard (shared db if available, else this device)
 let db=null, uid=null, owner=false, canWrite=true, shared=[], mine=[], dbReady=false, boardMsg='';
+// Google Sheet (Apps Script) dipakai saat game dibuka di luar Claude, mis. GitHub Pages
+const SHEET_URL='https://script.google.com/macros/s/AKfycbxUzs0_ySQ5DEJmIJBUnD_109Mov536QEnbQSwerx9P-FGkTku4DiB3OSUwuQS1OPmF/exec';
+let sheetOn=false;
+async function sheetPost(o){ const r=await fetch(SHEET_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(o)}); const j=await r.json(); if(!j||!j.ok) throw new Error((j&&j.error)||'gagal'); return j }
+function loadSheetBoard(){ fetch(SHEET_URL+'?dqboard=1',{cache:'no-store'}).then(r=>r.json()).then(j=>{ if(!j||!j.ok||!Array.isArray(j.board)) throw 0;
+  sheetOn=true; dbReady=true; boardMsg=''; shared=j.board.filter(e=>e&&typeof e.s==='number').map(e=>({n:String(e.n||'Tim').slice(0,24), s:e.s, c:String(e.c||''), t:e.t||0}));
+  if(mode==='board') showBoard() }).catch(()=>{}) }
 const LKEY='dq_arcade_scores';
 const local = () => { try{ return JSON.parse(localStorage.getItem(LKEY)||'[]') }catch(e){ return [] } };
 const saveLocal = e => { try{ const a=local(); a.push(e); localStorage.setItem(LKEY, JSON.stringify(a.slice(-100))) }catch(x){} };
 (async()=>{ try{
-  if(!window.claude || !claude.use) return;
+  if(!window.claude || !claude.use){ loadSheetBoard(); return }
   const u = await claude.use('user'); db = await claude.use('db');
   if(u){ try{ uid = await u.id(); owner = (await u.isOwner()) ?? false }catch(e){} }
   if(owner && mode==='title') title();
@@ -206,6 +213,11 @@ const saveLocal = e => { try{ const a=local(); a.push(e); localStorage.setItem(L
 }catch(e){} })();
 async function saveScore(entry){
   if(db && uid && canWrite){ try{ mine=[...mine, entry].sort((a,b)=>b.s-a.s).slice(0,60); await db.doc('scores/'+uid).set({entries:mine}); return 'shared' }catch(e){ canWrite=false } }
+  if(!db){ try{ const sc=entry.s;
+      await sheetPost({type:'dq_score', helm:entry.n, karakter:(typeof NAMES!=='undefined'&&NAMES[entry.c])||entry.c, skor:sc,
+        gelar: sc>=9000?'Pahlawan Musyawarah':sc>=6000?'Penggerak Desa':'Penyuara Pemula',
+        nilai: VALS.filter(v=>G.vals&&G.vals[v[0]]).map(v=>v[1]).join(', '), selesai: !!G.won, level:G.lvl});
+      if(sheetOn) shared.push({...entry}); else saveLocal(entry); return 'shared' }catch(e){ canWrite=false } }
   saveLocal(entry); return 'local' }
 function allScores(){ const L = dbReady ? shared.slice() : []; if(!dbReady || !canWrite) local().forEach(e=>L.push({...e, loc:1})); return L.sort((a,b)=>b.s-a.s) }
 
@@ -227,6 +239,7 @@ function summary(d){ return `WEEKLY CHECK-IN · WEEK 2 (Your Courage Story)\nNom
 function validate(d){ const bad=[]; if(!d.mission) bad.push('q2'); if(!d.hope) bad.push('q7');
   bad.forEach(id=>$('#'+id).classList.add('bad')); if(bad.length) $('#'+bad[0]).scrollIntoView({behavior:'smooth',block:'center'}); return !bad.length }
 async function saveCk(d){ if(db && uid){ try{ const ref=db.doc('checkins/'+uid); const snap=await ref.get(); const prev=snap.exists&&Array.isArray((snap.data()||{}).entries)?snap.data().entries:[]; await ref.set({entries:[...prev,d].slice(-3)}); return 'shared' }catch(e){} }
+  if(!db){ try{ await sheetPost({type:'dq_checkin', helm:d.sn, mission:d.mission, level:d.level, judul:d.title, cerita:d.story, harapan:d.hope, foto:d.photo||''}); return 'shared' }catch(e){} }
   try{ const a=JSON.parse(localStorage.getItem('dq_ck_list')||'[]'); a.push({...d,photo:null}); localStorage.setItem('dq_ck_list',JSON.stringify(a.slice(-5))) }catch(e){} return 'local' }
 function finishCk(){ ck.style.display='none'; if(ckNext){ const n=ckNext; ckNext=null; n() } else title() }
 ckf.addEventListener('submit',async e=>{ e.preventDefault(); if(ckLocalOnly) return finishCk();
@@ -447,7 +460,7 @@ function gameOver(){ if(mode==='result'||mode==='board'||mode==='over') return; 
   show(`<div class="card" style="max-width:820px"><h3>NYAWA HABIS</h3><h2>Jangan menyerah!</h2><p>Berani itu juga berarti mencoba lagi. Ulangi Level ${G.lvl} dengan nyawa penuh, atau simpan skormu sekarang.</p><button class="btn" id="retry">Ulangi Level ${G.lvl} ↻</button><button class="btn alt" id="stop">Simpan Skor & Selesai</button></div>`);
   $('#retry').onclick=()=>{ hide(); G.score=G.lvlScore; if(G.lvl===1) L2=null; if(G.lvl<=2) L3=null; intro(G.lvl) }; $('#stop').onclick=()=>result(false) }
 const VALS=[['peduli','Peduli','Mau mendengar Pak Tani'],['tenang','Tenang','Cari fakta, tidak emosi'],['melangkah','Berani Melangkah','Mengajak teman bergerak'],['lembaga','Paham Lembaga','≥ 7/10 aspirasi tepat'],['sopan','Bersuara Sopan','≥ 4/6 argumen tepat']];
-async function result(win){ mode='result'; music('end'); hide();
+async function result(win){ mode='result'; G.won=!!win; music('end'); hide();
   const entry={n:G.team, s:G.score, c:G.ch, t:Date.now()}; G.last=entry;
   const badge = G.score>=9000?'Pahlawan Musyawarah':G.score>=6000?'Penggerak Desa':'Penyuara Pemula';
   show(`<div class="card" style="max-width:1000px;padding:20px 34px"><h3>${win?'MISI SELESAI!':'GAME OVER'}</h3><h2>${esc(G.team)}</h2><div class="big">${G.score.toLocaleString('id-ID')}</div><p style="font:700 28px 'Pixelify Sans';color:#b0561e;margin:6px 0">★ ${badge} ★</p>
@@ -457,7 +470,7 @@ async function result(win){ mode='result'; music('end'); hide();
   const where = await saveScore(entry); const sv=$('#sv'); if(sv) sv.textContent = where==='shared'?'Tersimpan di papan skor bersama!':'Tersimpan di papan skor perangkat ini.' }
 let resetArm=false;
 function showBoard(){ mode='board'; const L=allScores().slice(0,10);
-  const rows=L.length?L.map((e,i)=>`<tr class="${G.last&&e.t===G.last.t&&e.s===G.last.s?'me':''}"><td class="rk">${i+1}</td><td>${esc(e.n)}</td><td>${esc(NAMES[e.c]||'')}</td><td class="r">${Number(e.s).toLocaleString('id-ID')}</td></tr>`).join(''):`<tr><td colspan="4" style="text-align:center;padding:24px">Belum ada skor. Jadilah yang pertama!</td></tr>`;
+  const rows=L.length?L.map((e,i)=>`<tr class="${G.last&&e.t===G.last.t&&e.s===G.last.s?'me':''}"><td class="rk">${i+1}</td><td>${esc(e.n)}</td><td>${esc(NAMES[e.c]||e.c||'')}</td><td class="r">${Number(e.s).toLocaleString('id-ID')}</td></tr>`).join(''):`<tr><td colspan="4" style="text-align:center;padding:24px">Belum ada skor. Jadilah yang pertama!</td></tr>`;
   show(`<div class="card" style="max-width:900px"><h2>Papan Skor</h2><table class="lb"><thead><tr><th>#</th><th>Tim / Pemain</th><th>Karakter</th><th class="r">Skor</th></tr></thead><tbody>${rows}</tbody></table>
    <p class="note">${esc(boardMsg || (dbReady?'Papan skor bersama · diperbarui langsung':'Papan skor perangkat ini'))}</p>
    <button class="btn" id="again">Main ▶</button>${owner&&dbReady?`<button class="btn red" id="rst">${resetArm?'Yakin hapus semua?':'Reset Papan'}</button>`:''}</div>`);
